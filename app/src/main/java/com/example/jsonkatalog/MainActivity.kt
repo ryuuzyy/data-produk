@@ -1,4 +1,4 @@
-package com.example.jsonkatalog
+package com.example.jsonkatalog   // <<< GANTI sama persis dengan package project kamu (baris pertama file lama)
 
 import android.content.ContentValues
 import android.content.Context
@@ -37,6 +37,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.NumberFormat
 import java.util.Locale
 
 // =====================================================================
@@ -49,24 +50,27 @@ private val Garis = Color(0xFFE2E8F0)
 private val Teal = Color(0xFF0E7490)
 
 // =====================================================================
-//  SUMBER DATA (API)
+//  SUMBER DATA: file JSON milik sendiri yang disimpan di GitHub
+//  >>> Format: https://raw.githubusercontent.com/<username>/<nama-repo>/<branch>/produk.json
+//  >>> GANTI kalau nama repo atau branch kamu berbeda.
 // =====================================================================
-// API publik gratis tanpa kunci. Mengembalikan JSON berisi daftar produk.
-private const val URL_API = "https://dummyjson.com/products?limit=30"
+private const val URL_API = "https://raw.githubusercontent.com/ryuuzyy/data-produk/main/produk.json"
+
+private val LokalID = Locale("id", "ID")
 
 // =====================================================================
 //  1) MODEL DATA
 // =====================================================================
 private data class Produk(
     val id: Int,
-    val title: String,
-    val description: String,
-    val category: String,
-    val brand: String,
-    val price: Double,
+    val nama: String,
+    val deskripsi: String,
+    val kategori: String,
+    val merek: String,
+    val harga: Long,
     val rating: Double,
-    val stock: Int,
-    val tags: String,
+    val stok: Int,
+    val tag: String,
     val favorit: Boolean = false     // hanya ada di penyimpanan lokal, tidak berasal dari server
 )
 
@@ -94,15 +98,15 @@ private fun ambilJson(alamat: String): String {
 
 // =====================================================================
 //  3) JSON PARSING: mengubah teks JSON menjadi objek Produk
-//     Bentuk JSON:  { "products": [ { "id":1, "title":"...", "tags":["a","b"], ... }, ... ], "total":.. }
+//     Bentuk JSON:  { "produk": [ { "id":1, "nama":"Laptop", "tag":["a","b"], ... }, ... ] }
 // =====================================================================
 private fun parseProduk(json: String): List<Produk> {
     val hasil = mutableListOf<Produk>()
-    val larikProduk = JSONObject(json).getJSONArray("products")      // objek -> larik
+    val larikProduk = JSONObject(json).getJSONArray("produk")        // objek -> larik
     for (i in 0 until larikProduk.length()) {
         val o = larikProduk.getJSONObject(i)                         // larik -> objek
-        // "tags" adalah larik di dalam objek (JSON bersarang)
-        val larikTag = o.optJSONArray("tags")
+        // "tag" adalah larik di dalam objek (JSON bersarang)
+        val larikTag = o.optJSONArray("tag")
         val daftarTag = mutableListOf<String>()
         if (larikTag != null) {
             for (j in 0 until larikTag.length()) daftarTag.add(larikTag.getString(j))
@@ -110,14 +114,14 @@ private fun parseProduk(json: String): List<Produk> {
         hasil.add(
             Produk(
                 id = o.getInt("id"),
-                title = o.getString("title"),
-                description = o.optString("description", ""),
-                category = o.optString("category", ""),
-                brand = o.optString("brand", "-"),     // tidak semua produk punya brand
-                price = o.optDouble("price", 0.0),
+                nama = o.getString("nama"),
+                deskripsi = o.optString("deskripsi", ""),
+                kategori = o.optString("kategori", ""),
+                merek = o.optString("merek", "-"),      // kalau field tidak ada, dipakai nilai bawaan
+                harga = o.optLong("harga", 0L),
                 rating = o.optDouble("rating", 0.0),
-                stock = o.optInt("stock", 0),
-                tags = daftarTag.joinToString(", ")
+                stok = o.optInt("stok", 0),
+                tag = daftarTag.joinToString(", ")
             )
         )
     }
@@ -129,39 +133,41 @@ private fun parseProduk(json: String): List<Produk> {
 //     Data dari server disimpan di HP, sehingga tetap bisa dilihat saat
 //     offline. Kolom "favorit" hanya ada di database lokal.
 // =====================================================================
-private class ProdukDb(context: Context) : SQLiteOpenHelper(context, "produk.db", null, 1) {
+private class ProdukDb(context: Context) : SQLiteOpenHelper(context, "produk.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE produk (
                 id INTEGER PRIMARY KEY,
-                title TEXT, description TEXT, category TEXT, brand TEXT,
-                price REAL, rating REAL, stock INTEGER, tags TEXT,
+                nama TEXT, deskripsi TEXT, kategori TEXT, merek TEXT,
+                harga INTEGER, rating REAL, stok INTEGER, tag TEXT,
                 favorit INTEGER NOT NULL DEFAULT 0
             )"""
         )
     }
 
+    // Dipanggil otomatis saat nomor versi database dinaikkan (di sini 1 -> 2): tabel lama dibuang dan dibuat ulang.
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         db.execSQL("DROP TABLE IF EXISTS produk")
         onCreate(db)
     }
 
     // Simpan hasil parsing. Data lama diperbarui, data baru ditambah, status favorit TIDAK ditimpa.
+    // Data yang sudah tidak ada di server ikut dihapus dari HP.
     fun simpanSemua(daftar: List<Produk>) {
         val db = writableDatabase
         db.beginTransaction()
         try {
             for (p in daftar) {
                 val v = ContentValues().apply {
-                    put("title", p.title)
-                    put("description", p.description)
-                    put("category", p.category)
-                    put("brand", p.brand)
-                    put("price", p.price)
+                    put("nama", p.nama)
+                    put("deskripsi", p.deskripsi)
+                    put("kategori", p.kategori)
+                    put("merek", p.merek)
+                    put("harga", p.harga)
                     put("rating", p.rating)
-                    put("stock", p.stock)
-                    put("tags", p.tags)
+                    put("stok", p.stok)
+                    put("tag", p.tag)
                 }
                 val diperbarui = db.update("produk", v, "id = ?", arrayOf(p.id.toString()))
                 if (diperbarui == 0) {
@@ -169,6 +175,10 @@ private class ProdukDb(context: Context) : SQLiteOpenHelper(context, "produk.db"
                     v.put("favorit", 0)
                     db.insert("produk", null, v)
                 }
+            }
+            if (daftar.isNotEmpty()) {
+                val idDariServer = daftar.joinToString(",") { it.id.toString() }
+                db.delete("produk", "id NOT IN ($idDariServer)", null)
             }
             db.setTransactionSuccessful()
         } finally {
@@ -179,21 +189,21 @@ private class ProdukDb(context: Context) : SQLiteOpenHelper(context, "produk.db"
     fun semua(): List<Produk> {
         val hasil = mutableListOf<Produk>()
         readableDatabase.rawQuery(
-            "SELECT id, title, description, category, brand, price, rating, stock, tags, favorit FROM produk ORDER BY id",
+            "SELECT id, nama, deskripsi, kategori, merek, harga, rating, stok, tag, favorit FROM produk ORDER BY id",
             null
         ).use { c ->
             while (c.moveToNext()) {
                 hasil.add(
                     Produk(
                         id = c.getInt(0),
-                        title = c.getString(1) ?: "",
-                        description = c.getString(2) ?: "",
-                        category = c.getString(3) ?: "",
-                        brand = c.getString(4) ?: "-",
-                        price = c.getDouble(5),
+                        nama = c.getString(1) ?: "",
+                        deskripsi = c.getString(2) ?: "",
+                        kategori = c.getString(3) ?: "",
+                        merek = c.getString(4) ?: "-",
+                        harga = c.getLong(5),
                         rating = c.getDouble(6),
-                        stock = c.getInt(7),
-                        tags = c.getString(8) ?: "",
+                        stok = c.getInt(7),
+                        tag = c.getString(8) ?: "",
                         favorit = c.getInt(9) == 1
                     )
                 )
@@ -208,7 +218,10 @@ private class ProdukDb(context: Context) : SQLiteOpenHelper(context, "produk.db"
     }
 }
 
-private fun harga(p: Produk) = "$" + String.format(Locale.US, "%.2f", p.price)
+// Format angka ke Rupiah, contoh: 8999000 -> "Rp 8.999.000"
+private fun rupiah(harga: Long) = "Rp " + NumberFormat.getInstance(LokalID).format(harga)
+
+private fun angkaRating(rating: Double) = String.format(LokalID, "%.1f", rating)
 
 // =====================================================================
 //  ACTIVITY
@@ -263,10 +276,18 @@ private fun AppRoot() {
                 throw e
             } catch (e: JSONException) {
                 sumber = if (daftar.isEmpty()) Sumber.BELUM else Sumber.LOKAL
-                pesan = "Format JSON tidak sesuai. Menampilkan data tersimpan."
+                pesan = "Format JSON tidak sesuai. " + if (daftar.isEmpty()) "Belum ada data tersimpan." else "Menampilkan data tersimpan."
+            } catch (e: IOException) {
+                sumber = if (daftar.isEmpty()) Sumber.BELUM else Sumber.LOKAL
+                val sebab = if (e.message?.startsWith("Server") == true) {
+                    "${e.message}. Periksa alamat URL data."
+                } else {
+                    "Tidak ada koneksi internet."
+                }
+                pesan = sebab + if (daftar.isEmpty()) " Belum ada data tersimpan." else " Menampilkan data tersimpan."
             } catch (e: Exception) {
                 sumber = if (daftar.isEmpty()) Sumber.BELUM else Sumber.LOKAL
-                pesan = "Tidak bisa terhubung ke server. Menampilkan data tersimpan."
+                pesan = "Terjadi kesalahan: ${e.message}"
             } finally {
                 memuat = false
             }
@@ -284,7 +305,7 @@ private fun AppRoot() {
         val q = cari.trim().lowercase()
         daftar
             .filter { !tabFavorit || it.favorit }
-            .filter { q.isEmpty() || it.title.lowercase().contains(q) || it.category.lowercase().contains(q) || it.brand.lowercase().contains(q) }
+            .filter { q.isEmpty() || it.nama.lowercase().contains(q) || it.kategori.lowercase().contains(q) || it.merek.lowercase().contains(q) }
     }
     val jumlahFavorit = daftar.count { it.favorit }
 
@@ -304,7 +325,7 @@ private fun AppRoot() {
         ) {
             Spacer(Modifier.height(16.dp))
             Text("Katalog Produk", color = Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-            Text("Data dari API berformat JSON", color = Abu, fontSize = 14.sp)
+            Text("Data JSON dari internet, disimpan di HP", color = Abu, fontSize = 14.sp)
             Spacer(Modifier.height(14.dp))
 
             StatusBanner(memuat, sumber, pesan, daftar.size)
@@ -325,7 +346,7 @@ private fun AppRoot() {
             OutlinedTextField(
                 value = cari,
                 onValueChange = { cari = it },
-                label = { Text("Cari nama / kategori / brand") },
+                label = { Text("Cari nama / kategori / merek") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -359,17 +380,17 @@ private fun AppRoot() {
     if (detail != null) {
         AlertDialog(
             onDismissRequest = { detailId = null },
-            title = { Text(detail.title) },
+            title = { Text(detail.nama) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text(detail.description, color = Ink, fontSize = 14.sp)
+                    Text(detail.deskripsi, color = Ink, fontSize = 14.sp)
                     Spacer(Modifier.height(10.dp))
-                    BarisInfo("Kategori", detail.category)
-                    BarisInfo("Brand", detail.brand)
-                    BarisInfo("Harga", harga(detail))
-                    BarisInfo("Rating", String.format(Locale.US, "%.2f", detail.rating))
-                    BarisInfo("Stok", detail.stock.toString())
-                    BarisInfo("Tag", detail.tags.ifEmpty { "-" })
+                    BarisInfo("Kategori", detail.kategori)
+                    BarisInfo("Merek", detail.merek)
+                    BarisInfo("Harga", rupiah(detail.harga))
+                    BarisInfo("Rating", angkaRating(detail.rating))
+                    BarisInfo("Stok", detail.stok.toString())
+                    BarisInfo("Tag", detail.tag.ifEmpty { "-" })
                 }
             },
             confirmButton = {
@@ -408,7 +429,13 @@ private fun StatusBanner(memuat: Boolean, sumber: Sumber, pesan: String, jumlahL
             .background(bg)
             .padding(14.dp)
     ) {
-        Text(judul, color = fg, fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 2.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(judul, color = fg, fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 2.sp)
+            if (memuat) {
+                Spacer(Modifier.width(10.dp))
+                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = fg)
+            }
+        }
         Spacer(Modifier.height(2.dp))
         Text(isi, color = fg, fontSize = 13.sp)
     }
@@ -426,7 +453,7 @@ private fun ProdukCard(p: Produk, onClick: () -> Unit, onFavorit: () -> Unit) {
             .padding(16.dp)
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-            Text(p.title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(p.nama, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             if (p.favorit) {
                 Spacer(Modifier.width(8.dp))
                 Text(
@@ -438,9 +465,9 @@ private fun ProdukCard(p: Produk, onClick: () -> Unit, onFavorit: () -> Unit) {
             }
         }
         Spacer(Modifier.height(4.dp))
-        Text("${p.brand}  ·  ${p.category}", color = Abu, fontSize = 13.sp)
+        Text("${p.merek}  ·  ${p.kategori}", color = Abu, fontSize = 13.sp)
         Text(
-            "${harga(p)}  ·  Rating ${String.format(Locale.US, "%.1f", p.rating)}  ·  Stok ${p.stock}",
+            "${rupiah(p.harga)}  ·  Rating ${angkaRating(p.rating)}  ·  Stok ${p.stok}",
             color = Abu, fontSize = 13.sp
         )
         Spacer(Modifier.height(10.dp))
